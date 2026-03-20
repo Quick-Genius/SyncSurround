@@ -1,0 +1,171 @@
+#!/bin/bash
+# ╔══════════════════════════════════════════════════════════════╗
+# ║     SyncSurround — Self-Building App Launcher               ║
+# ║                                                              ║
+# ║  On FIRST launch: compiles the Swift project with a native   ║
+# ║  macOS progress dialog. On subsequent launches: runs the     ║
+# ║  compiled binary instantly. No Terminal ever needed.          ║
+# ╚══════════════════════════════════════════════════════════════╝
+
+set -euo pipefail
+
+# ── Paths ────────────────────────────────────────────────────────
+APP_BUNDLE="$(cd "$(dirname "$0")/../.." && pwd)"
+CONTENTS="$APP_BUNDLE/Contents"
+RESOURCES="$CONTENTS/Resources"
+SOURCE_DIR="$RESOURCES/ProjectSource"
+BUILD_BINARY="$CONTENTS/MacOS/_SyncSurroundCompiled"
+LOGFILE="/tmp/SyncSurround_build.log"
+
+# ── Helper: show macOS native dialog ─────────────────────────────
+show_alert() {
+    local title="$1"
+    local message="$2"
+    local icon="${3:-note}"  # note, stop, caution
+    osascript -e "display dialog \"$message\" with title \"$title\" with icon $icon buttons {\"OK\"} default button \"OK\"" 2>/dev/null || true
+}
+
+# ── Check prerequisites ─────────────────────────────────────────
+check_prerequisites() {
+    # Check for Swift compiler
+    if ! command -v swift &>/dev/null; then
+        show_alert "SyncSurround — Setup Required" \
+            "Swift compiler not found.\n\nPlease install Xcode Command Line Tools by opening Terminal once and running:\n\nxcode-select --install\n\nThen relaunch SyncSurround." \
+            "stop"
+        exit 1
+    fi
+
+    # Check macOS version
+    local sw_vers
+    sw_vers=$(sw_vers -productVersion 2>/dev/null || echo "0")
+    local major
+    major=$(echo "$sw_vers" | cut -d. -f1)
+    if [ "$major" -lt 13 ] 2>/dev/null; then
+        show_alert "SyncSurround — Unsupported macOS" \
+            "macOS 13 (Ventura) or later is required.\n\nYou have macOS $sw_vers." \
+            "stop"
+        exit 1
+    fi
+}
+
+# ── Build with progress dialog ───────────────────────────────────
+build_project() {
+    check_prerequisites
+
+    # Show progress dialog (non-blocking)
+    osascript <<'APPLESCRIPT' &
+        tell application "System Events"
+            set progress description to "Building SyncSurround..."
+            set progress additional description to "This only happens once. Please wait..."
+        end tell
+
+        tell application id "com.apple.systemuiserver"
+            -- We'll use a notification instead for compatibility
+        end tell
+
+        display notification "Compiling SyncSurround for the first time. This may take 1-2 minutes..." with title "SyncSurround" subtitle "Building..."
+APPLESCRIPT
+    local NOTIFY_PID=$!
+
+    # Show a nice AppleScript progress window
+    osascript -e '
+    tell application "System Events"
+        activate
+    end tell
+    set theDialog to display dialog "SyncSurround is compiling for the first time." & return & return & "This takes about 1-2 minutes and only happens once." & return & "The app will open automatically when ready." with title "SyncSurround — First Launch Setup" with icon note buttons {"Cancel"} giving up after 300
+    ' &
+    local DIALOG_PID=$!
+
+    # Run the actual build
+    echo "=== SyncSurround Build Log ===" > "$LOGFILE"
+    echo "Date: $(date)" >> "$LOGFILE"
+    echo "Source: $SOURCE_DIR" >> "$LOGFILE"
+    echo "" >> "$LOGFILE"
+
+    local BUILD_OK=true
+    cd "$SOURCE_DIR"
+
+    # Resolve packages
+    echo "Resolving packages..." >> "$LOGFILE"
+    swift package resolve >> "$LOGFILE" 2>&1 || true
+
+    # Build in release mode
+    echo "Building..." >> "$LOGFILE"
+    if swift build -c release >> "$LOGFILE" 2>&1; then
+        # Find the built executable
+        local BUILT_EXE="$SOURCE_DIR/.build/release/SyncSurroundApp"
+        if [ -f "$BUILT_EXE" ]; then
+            cp "$BUILT_EXE" "$BUILD_BINARY"
+            chmod +x "$BUILD_BINARY"
+            echo "Build successful!" >> "$LOGFILE"
+        else
+            BUILD_OK=false
+            echo "ERROR: Executable not found at $BUILT_EXE" >> "$LOGFILE"
+        fi
+    else
+        BUILD_OK=false
+        echo "ERROR: swift build failed" >> "$LOGFILE"
+    fi
+
+    # Dismiss the progress dialog
+    kill "$DIALOG_PID" 2>/dev/null || true
+    kill "$NOTIFY_PID" 2>/dev/null || true
+    osascript -e 'tell application "System Events" to keystroke return' 2>/dev/null || true
+
+    if [ "$BUILD_OK" = true ]; then
+        display notification "SyncSurround is ready!" with title "SyncSurround" 2>/dev/null || true
+        osascript -e 'display notification "Build complete! Launching now..." with title "SyncSurround"' 2>/dev/null || true
+        return 0
+    else
+        local ERROR_TAIL
+        ERROR_TAIL=$(tail -20 "$LOGFILE" 2>/dev/null || echo "Unknown error")
+        show_alert "SyncSurround — Build Failed" \
+            "The build encountered errors.\n\nCheck the log at:\n$LOGFILE\n\nMake sure Xcode Command Line Tools are installed:\nxcode-select --install" \
+            "stop"
+        open "$LOGFILE"
+        exit 1
+    fi
+}
+
+# ── Generate app icon if missing ─────────────────────────────────
+generate_icon() {
+    if [ ! -f "$RESOURCES/AppIcon.icns" ] && [ -f "$RESOURCES/generate_icon.sh" ]; then
+        cd "$RESOURCES"
+        bash generate_icon.sh 2>/dev/null || true
+        cd - >/dev/null
+    fi
+}
+
+# ── Check if sources changed since last build ───────────────────
+sources_changed() {
+    if [ ! -f "$BUILD_BINARY" ]; then
+        return 0
+    fi
+    local newer
+    newer=$(find "$SOURCE_DIR/Sources" -name "*.swift" -newer "$BUILD_BINARY" 2>/dev/null | head -1)
+    [ -n "$newer" ]
+}
+
+# ── Main entry point ─────────────────────────────────────────────
+
+# Generate icon on first run
+generate_icon
+
+# If compiled binary exists AND sources haven't changed, run directly
+if [ -f "$BUILD_BINARY" ] && ! sources_changed; then
+    exec "$BUILD_BINARY"
+fi
+
+# Build (first time or sources changed), then run
+if [ -d "$SOURCE_DIR" ]; then
+    build_project
+    if [ -f "$BUILD_BINARY" ]; then
+        exec "$BUILD_BINARY"
+    fi
+fi
+
+# Fallback: something went wrong
+show_alert "SyncSurround — Error" \
+    "Could not find project source files.\n\nThe app bundle may be corrupted. Please re-download SyncSurround." \
+    "stop"
+exit 1

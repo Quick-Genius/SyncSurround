@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>SyncSurround</string>
+    <key>CFBundleDisplayName</key>
+    <string>SyncSurround</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.syncsurround.app</string>
+    <key>CFBundleVersion</key>
+    <string>1.0.0</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0.0</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleSignature</key>
+    <string>????</string>
+    <key>CFBundleExecutable</key>
+    <string>SyncSurround</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>13.0</string>
+    <key>LSUIElement</key>
+    <false/>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSSupportsAutomaticTermination</key>
+    <false/>
+    <key>NSSupportsSuddenTermination</key>
+    <false/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>SyncSurround needs microphone access to capture audio for streaming to connected devices.</string>
+    <key>NSScreenCaptureUsageDescription</key>
+    <string>SyncSurround uses screen capture to access system audio output for streaming.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>SyncSurround discovers and streams audio to other devices on your local network.</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_syncsurround._tcp</string>
+    </array>
+</dict>
+</plist>
